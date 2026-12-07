@@ -136,6 +136,22 @@ final class LocalDriverAtomicPutTest extends TestCase
     }
 
     #[Test]
+    public function a_write_succeeds_under_a_umask_that_clears_owner_write(): void
+    {
+        // Proves the fix only as a non-root user (the suite runs as 1000):
+        // root writes into a 0400 file anyway.
+        $previous = umask(0222);
+        try {
+            (new LocalDriver($this->base))->put('locked.txt', 'one', 'text/plain');
+            (new LocalDriver($this->base))->put('locked.txt', 'two', 'text/plain');
+        } finally {
+            umask($previous);
+        }
+
+        self::assertSame('two', file_get_contents($this->base . '/locked.txt'));
+    }
+
+    #[Test]
     public function a_new_objects_temp_file_is_private_while_it_fills(): void
     {
         // CodeRabbit, storage#24: with umask 0022 the temp file was 0644

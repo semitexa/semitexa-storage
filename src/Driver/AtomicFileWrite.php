@@ -105,7 +105,9 @@ final class AtomicFileWrite
     private static function privateTemp(string $dir): ?string
     {
         $temp = @tempnam($dir, '.semitexa-put-');
-        if ($temp !== false && dirname($temp) === (realpath($dir) ?: $dir)) {
+        // 0600 whatever the umask: under one that clears owner write (0222)
+        // tempnam() leaves it 0400, and the write into it fails (CodeRabbit).
+        if ($temp !== false && dirname($temp) === (realpath($dir) ?: $dir) && @chmod($temp, 0600)) {
             return $temp;
         }
         if ($temp !== false) {
