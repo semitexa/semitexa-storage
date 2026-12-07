@@ -124,13 +124,14 @@ final class LocalDriverAtomicPutTest extends TestCase
     #[Test]
     public function a_new_object_gets_the_mode_a_direct_write_gave_it(): void
     {
-        // The temp file is tempnam()'s, 0600 from its creation; the object
-        // must not keep that mode once it is in place.
+        // The mode a direct write gives in this directory, whatever decides it
+        // (umask, a default ACL): no mode is computed for a new object.
+        file_put_contents($this->base . '/direct.txt', 'x');
         (new LocalDriver($this->base))->put('fresh.txt', 'x', 'text/plain');
 
         clearstatcache();
-        self::assertSame(0666 & ~umask(), fileperms($this->base . '/fresh.txt') & 0777);
-        self::assertSame(['.meta', 'fresh.txt'], array_values(array_diff(scandir($this->base), ['.', '..'])));
+        self::assertSame(fileperms($this->base . '/direct.txt') & 0777, fileperms($this->base . '/fresh.txt') & 0777);
+        self::assertSame(['.meta', 'direct.txt', 'fresh.txt'], array_values(array_diff(scandir($this->base), ['.', '..'])));
     }
 
     #[Test]
