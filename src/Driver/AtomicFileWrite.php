@@ -19,9 +19,9 @@ use Semitexa\Storage\Exception\StorageException;
  * - A path naming a directory fails before anything is written: its temp file
  *   would otherwise land in the directory's PARENT, outside the storage root
  *   when the key is '' and the directory is the root.
- * - Replacing an object, the temp file is 0600 from its creation and then
- *   takes the object's mode; a new object is created as a direct write would
- *   create it (umask, default ACL).
+ * - The temp file is 0600 while it fills, then takes the replaced object's
+ *   mode, or for a new object the mode it was created with (umask, default
+ *   ACL), as a direct write would have.
  * - The temp name holds no part of the key, so a key at the filesystem's
  *   name-length limit still fits.
  */
@@ -37,22 +37,48 @@ final class AtomicFileWrite
         }
         $dir = dirname($target);
         $mode = is_file($target) ? @fileperms($target) : false;
-        // A replaced object: tempnam() makes the temp file 0600 before a byte
-        // is in it (CodeRabbit), and it takes the object's own mode once full
-        // (a 0600 file must not come back 0644, Fable). A new object: the temp
-        // file is created as a direct write would create it, umask and the
-        // directory's default ACL deciding (CodeRabbit), and no mode is
-        // computed: it is no more open while it fills than once in place.
-        $temp = $mode === false ? self::createdAsADirectWrite($dir) : self::privateTemp($dir);
-        if ($temp === null) {
+        // The temp file is 0600 while it fills, so no other local user reads a
+        // part of it, even of a write that fails (CodeRabbit). Then it takes
+        // its final mode: a replaced object's own (a 0600 file must not come
+        // back 0644, Fable), or for a new object the mode it was created with,
+        // empty, as a direct write creates it, umask and the directory's
+        // default ACL deciding (CodeRabbit): read back, never computed.
+        if ($mode === false) {
+            [$temp, $mode] = self::newObjectTemp($dir) ?? [null, false];
+        } else {
+            $temp = self::privateTemp($dir);
+        }
+        if ($temp === null || $mode === false) {
             throw StorageException::writeFailed($key, self::FAILED);
         }
         $written = @file_put_contents($temp, $contents);
-        if ($written !== strlen($contents) || ($mode !== false && !@chmod($temp, $mode & 0777)) || !@rename($temp, $target)) {
+        if ($written !== strlen($contents) || !@chmod($temp, $mode & 0777) || !@rename($temp, $target)) {
             @unlink($temp);
 
             throw StorageException::writeFailed($key, self::FAILED);
         }
+    }
+
+    /**
+     * A new object's temp file, 0600 already, with the mode a direct write
+     * would have given the object (read from the file as created).
+     *
+     * @return array{0: string, 1: int}|null
+     */
+    private static function newObjectTemp(string $dir): ?array
+    {
+        $temp = self::createdAsADirectWrite($dir);
+        if ($temp === null) {
+            return null;
+        }
+        $mode = @fileperms($temp);
+        if ($mode === false || !@chmod($temp, 0600)) {
+            @unlink($temp);
+
+            return null;
+        }
+
+        return [$temp, $mode];
     }
 
     private static function createdAsADirectWrite(string $dir): ?string

@@ -7,6 +7,7 @@ namespace Semitexa\Storage\Tests\Unit;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Storage\Driver\AtomicFileWrite;
 use Semitexa\Storage\Driver\LocalDriver;
 use Semitexa\Storage\Exception\StorageException;
 
@@ -132,6 +133,32 @@ final class LocalDriverAtomicPutTest extends TestCase
         clearstatcache();
         self::assertSame(fileperms($this->base . '/direct.txt') & 0777, fileperms($this->base . '/fresh.txt') & 0777);
         self::assertSame(['.meta', 'direct.txt', 'fresh.txt'], array_values(array_diff(scandir($this->base), ['.', '..'])));
+    }
+
+    #[Test]
+    public function a_new_objects_temp_file_is_private_while_it_fills(): void
+    {
+        // CodeRabbit, storage#24: with umask 0022 the temp file was 0644
+        // while the bytes went in, readable by another local user even when
+        // the write then failed. It is 0600 before a byte is written, and
+        // keeps the mode a direct write gives for the rename.
+        $direct = $this->base . '/direct.bin';
+        file_put_contents($direct, 'x');
+        clearstatcache();
+        $directMode = fileperms($direct) & 0777;
+
+        $make = new \ReflectionMethod(AtomicFileWrite::class, 'newObjectTemp');
+        $made = $make->invoke(null, $this->base);
+        self::assertIsArray($made);
+        [$temp, $mode] = $made;
+        try {
+            clearstatcache();
+            self::assertSame(0600, fileperms($temp) & 0777, 'private while it fills');
+            self::assertSame($directMode, $mode & 0777, 'the mode a direct write gives');
+            self::assertSame(0, filesize($temp));
+        } finally {
+            @unlink($temp);
+        }
     }
 
     #[Test]
