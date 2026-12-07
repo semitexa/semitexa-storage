@@ -19,6 +19,7 @@ use Semitexa\Storage\Exception\StorageException;
  * - A path naming a directory fails before anything is written: its temp file
  *   would otherwise land in the directory's PARENT, outside the storage root
  *   when the key is '' and the directory is the root.
+ * - A replaced object keeps its permissions.
  * - The temp name holds no part of the key, so a key at the filesystem's
  *   name-length limit still fits.
  */
@@ -34,6 +35,12 @@ final class AtomicFileWrite
         }
         $temp = dirname($target) . '/.semitexa-put-' . bin2hex(random_bytes(8)) . '.tmp';
         $written = @file_put_contents($temp, $contents);
+        // A replaced object keeps its mode, as the in-place write did: a 0600
+        // file must not come back 0644 (Fable's review of storage#24).
+        $mode = is_file($target) ? @fileperms($target) : false;
+        if ($mode !== false) {
+            @chmod($temp, $mode & 0777);
+        }
         if ($written !== strlen($contents) || !@rename($temp, $target)) {
             @unlink($temp);
 

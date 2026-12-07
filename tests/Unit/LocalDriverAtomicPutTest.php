@@ -93,6 +93,35 @@ final class LocalDriverAtomicPutTest extends TestCase
     }
 
     #[Test]
+    public function the_root_key_is_refused_before_the_root_exists(): void
+    {
+        $root = $this->base . '/not-yet';
+        foreach (['', 'a/..'] as $key) {
+            try {
+                (new LocalDriver($root))->put($key, 'secret-contents', 'text/plain');
+                self::fail("put('{$key}') on a missing root was reported as stored.");
+            } catch (StorageException $e) {
+                self::assertStringContainsString('storage root itself', $e->getMessage());
+            }
+        }
+
+        self::assertSame([], array_values(array_diff(scandir($this->base), ['.', '..'])), 'something was written beside the root');
+    }
+
+    #[Test]
+    public function a_replaced_object_keeps_its_permissions(): void
+    {
+        $driver = new LocalDriver($this->base);
+        $driver->put('private.txt', 'one', 'text/plain');
+        chmod($this->base . '/private.txt', 0600);
+
+        $driver->put('private.txt', 'two', 'text/plain');
+
+        clearstatcache();
+        self::assertSame(0600, fileperms($this->base . '/private.txt') & 0777);
+    }
+
+    #[Test]
     public function a_write_through_a_leaf_symlink_updates_its_target_and_keeps_the_link(): void
     {
         $driver = new LocalDriver($this->base);

@@ -44,6 +44,10 @@ final class LocalDriver implements StorageObjectStoreInterface
         $this->assertMetadataWritable($path);
 
         $fullPath = $this->fullPath($path);
+        // The root is no object: written, its temp file would sit in its parent (Fable, storage#24).
+        if ($fullPath === $this->basePath) {
+            throw StorageException::writeFailed($path, 'the storage root itself is not an object key');
+        }
         $dir = dirname($fullPath);
         // The `!mkdir && !is_dir` guard tolerates a concurrent writer creating
         // the directory first (mkdir returns false but the dir now exists —
