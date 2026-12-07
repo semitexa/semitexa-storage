@@ -122,6 +122,18 @@ final class LocalDriverAtomicPutTest extends TestCase
     }
 
     #[Test]
+    public function a_new_object_gets_the_mode_a_direct_write_gave_it(): void
+    {
+        // The temp file is tempnam()'s, 0600 from its creation; the object
+        // must not keep that mode once it is in place.
+        (new LocalDriver($this->base))->put('fresh.txt', 'x', 'text/plain');
+
+        clearstatcache();
+        self::assertSame(0666 & ~umask(), fileperms($this->base . '/fresh.txt') & 0777);
+        self::assertSame(['.meta', 'fresh.txt'], array_values(array_diff(scandir($this->base), ['.', '..'])));
+    }
+
+    #[Test]
     public function a_write_through_a_leaf_symlink_updates_its_target_and_keeps_the_link(): void
     {
         $driver = new LocalDriver($this->base);

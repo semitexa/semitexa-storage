@@ -19,7 +19,8 @@ use Semitexa\Storage\Exception\StorageException;
  * - A path naming a directory fails before anything is written: its temp file
  *   would otherwise land in the directory's PARENT, outside the storage root
  *   when the key is '' and the directory is the root.
- * - A replaced object keeps its permissions.
+ * - The temp file is 0600 from its creation; the object then gets the mode
+ *   it had, or a new file's default.
  * - The temp name holds no part of the key, so a key at the filesystem's
  *   name-length limit still fits.
  */
@@ -33,15 +34,26 @@ final class AtomicFileWrite
         if (is_dir($target)) {
             throw StorageException::writeFailed($key, self::FAILED);
         }
-        $temp = dirname($target) . '/.semitexa-put-' . bin2hex(random_bytes(8)) . '.tmp';
-        $written = @file_put_contents($temp, $contents);
-        // A replaced object keeps its mode, as the in-place write did: a 0600
-        // file must not come back 0644 (Fable's review of storage#24).
-        $mode = is_file($target) ? @fileperms($target) : false;
-        if ($mode !== false) {
-            @chmod($temp, $mode & 0777);
+        // tempnam() creates the file 0600 before a byte is in it, so no other
+        // local user can open it while it fills (CodeRabbit, storage#24). It
+        // falls back to the system temp dir when the directory is not
+        // writable: that file is refused, the rename must stay in place.
+        $dir = dirname($target);
+        $temp = @tempnam($dir, '.semitexa-put-');
+        if ($temp === false || dirname($temp) !== (realpath($dir) ?: $dir)) {
+            if ($temp !== false) {
+                @unlink($temp);
+            }
+
+            throw StorageException::writeFailed($key, self::FAILED);
         }
-        if ($written !== strlen($contents) || !@rename($temp, $target)) {
+        $written = @file_put_contents($temp, $contents);
+        // The final mode only once the contents are in: a replaced object keeps
+        // its own (a 0600 file must not come back 0644, Fable's review), a new
+        // one gets what a direct write gave it.
+        $mode = is_file($target) ? @fileperms($target) : false;
+        $mode = $mode !== false ? $mode & 0777 : 0666 & ~umask();
+        if ($written !== strlen($contents) || !@chmod($temp, $mode) || !@rename($temp, $target)) {
             @unlink($temp);
 
             throw StorageException::writeFailed($key, self::FAILED);
