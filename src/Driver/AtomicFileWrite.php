@@ -60,21 +60,25 @@ final class AtomicFileWrite
     }
 
     /**
-     * A new object's temp file, 0600 already, with the mode a direct write
-     * would have given the object (read from the file as created).
+     * A new object's temp file, 0600 from its creation (tempnam), with the
+     * mode a direct write would have given the object: read from an empty
+     * probe file created as a direct write creates it, then removed. Only the
+     * probe is ever open to others, and it never holds a byte (CodeRabbit:
+     * a 0644 file chmod-ed after creation could be opened in between, and
+     * the descriptor reads what is written later).
      *
      * @return array{0: string, 1: int}|null
      */
     private static function newObjectTemp(string $dir): ?array
     {
-        $temp = self::createdAsADirectWrite($dir);
-        if ($temp === null) {
+        $probe = self::createdAsADirectWrite($dir);
+        if ($probe === null) {
             return null;
         }
-        $mode = @fileperms($temp);
-        if ($mode === false || !@chmod($temp, 0600)) {
-            @unlink($temp);
-
+        $mode = @fileperms($probe);
+        @unlink($probe);
+        $temp = $mode === false ? null : self::privateTemp($dir);
+        if ($temp === null || $mode === false) {
             return null;
         }
 

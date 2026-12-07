@@ -156,6 +156,9 @@ final class LocalDriverAtomicPutTest extends TestCase
             self::assertSame(0600, fileperms($temp) & 0777, 'private while it fills');
             self::assertSame($directMode, $mode & 0777, 'the mode a direct write gives');
             self::assertSame(0, filesize($temp));
+            // The probe the mode was read from is gone: the only file left is
+            // the temp file, which tempnam() created 0600 (never narrowed later).
+            self::assertSame([$temp], glob($this->base . '/.semitexa-put-*'));
         } finally {
             @unlink($temp);
         }
