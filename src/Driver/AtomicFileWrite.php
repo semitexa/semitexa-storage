@@ -52,11 +52,28 @@ final class AtomicFileWrite
         // its own (a 0600 file must not come back 0644, Fable's review), a new
         // one gets what a direct write gave it.
         $mode = is_file($target) ? @fileperms($target) : false;
-        $mode = $mode !== false ? $mode & 0777 : 0666 & ~umask();
+        $mode = $mode !== false ? $mode & 0777 : 0666 & ~self::processUmask();
         if ($written !== strlen($contents) || !@chmod($temp, $mode) || !@rename($temp, $target)) {
             @unlink($temp);
 
             throw StorageException::writeFailed($key, self::FAILED);
         }
+    }
+
+    /**
+     * The process umask, read without setting it: umask() with no argument
+     * sets 077 for an instant, which another thread of a ZTS build would feel
+     * (CodeRabbit, storage#24). Linux says it in /proc/self/status; elsewhere
+     * umask() it is, which a non-thread-safe PHP, the one Semitexa ships,
+     * cannot race.
+     */
+    private static function processUmask(): int
+    {
+        $status = @file_get_contents('/proc/self/status');
+        if (is_string($status) && preg_match('/^Umask:\s+([0-7]+)$/m', $status, $match) === 1) {
+            return (int) octdec($match[1]);
+        }
+
+        return umask();
     }
 }
