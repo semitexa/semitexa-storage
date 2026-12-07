@@ -75,6 +75,48 @@ final class LocalDriverAtomicPutTest extends TestCase
     }
 
     #[Test]
+    public function the_root_key_writes_nothing_anywhere(): void
+    {
+        $root = $this->base . '/root';
+        mkdir($root);
+        $before = scandir($this->base);
+
+        try {
+            (new LocalDriver($root))->put('', 'secret-contents', 'text/plain');
+            self::fail('A put on the root key was reported as stored.');
+        } catch (StorageException) {
+        }
+
+        // Nothing beside the root (its parent) and nothing in it.
+        self::assertSame($before, scandir($this->base));
+        self::assertSame([], array_values(array_diff(scandir($root), ['.', '..'])));
+    }
+
+    #[Test]
+    public function a_write_through_a_leaf_symlink_updates_its_target_and_keeps_the_link(): void
+    {
+        $driver = new LocalDriver($this->base);
+        $driver->put('real.txt', 'old', 'text/plain');
+        symlink($this->base . '/real.txt', $this->base . '/alias.txt');
+
+        $driver->put('alias.txt', 'new', 'text/plain');
+
+        self::assertTrue(is_link($this->base . '/alias.txt'));
+        self::assertSame('new', file_get_contents($this->base . '/real.txt'));
+    }
+
+    #[Test]
+    public function a_key_at_the_name_length_limit_can_be_replaced(): void
+    {
+        $name = str_repeat('k', 240) . '.txt';
+        $driver = new LocalDriver($this->base);
+        $driver->put($name, 'first', 'text/plain');
+        $driver->put($name, 'second', 'text/plain');
+
+        self::assertSame('second', $driver->get($name));
+    }
+
+    #[Test]
     public function a_directory_in_the_object_slot_fails_and_leaves_no_temp_file(): void
     {
         mkdir($this->base . '/docs/report.txt', 0755, true);

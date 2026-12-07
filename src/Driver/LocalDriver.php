@@ -51,18 +51,8 @@ final class LocalDriver implements StorageObjectStoreInterface
         if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
             throw StorageException::writeFailed($path, "could not create directory {$dir}");
         }
-        // Whole or not at all: the contents go to a temp file beside the object
-        // and are renamed into place once all of them are written. Truncating
-        // in place lost the old file on a write that failed half-way (disk
-        // full) and let readers see part of the new one
-        // (tk-local-storage-write-not-atomic). Same directory, so the rename
-        // stays on one filesystem and is atomic.
-        $temp = $dir . '/.' . basename($fullPath) . '.' . bin2hex(random_bytes(6)) . '.tmp';
-        $written = @file_put_contents($temp, $contents);
-        if ($written !== strlen($contents) || !@rename($temp, $fullPath)) {
-            @unlink($temp);
-            throw StorageException::writeFailed($path, 'file_put_contents failed (disk full, permissions, or path is a directory)');
-        }
+        // Whole or not at all, through a temp file renamed into place.
+        AtomicFileWrite::put($path, $fullPath, $contents);
         // The metadata carries only the MIME type, which is re-derivable via
         // finfo on read, so a failure to WRITE it is not data loss and stays
         // best-effort — the object itself is already durably written above. A
