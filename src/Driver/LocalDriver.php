@@ -44,6 +44,10 @@ final class LocalDriver implements StorageObjectStoreInterface
         $this->assertMetadataWritable($path);
 
         $fullPath = $this->fullPath($path);
+        // The root is no object: written, its temp file would sit in its parent (Fable, storage#24).
+        if ($fullPath === $this->basePath) {
+            throw StorageException::writeFailed($path, 'the storage root itself is not an object key');
+        }
         $dir = dirname($fullPath);
         // The `!mkdir && !is_dir` guard tolerates a concurrent writer creating
         // the directory first (mkdir returns false but the dir now exists —
@@ -51,9 +55,8 @@ final class LocalDriver implements StorageObjectStoreInterface
         if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
             throw StorageException::writeFailed($path, "could not create directory {$dir}");
         }
-        if (@file_put_contents($fullPath, $contents) === false) {
-            throw StorageException::writeFailed($path, 'file_put_contents failed (disk full, permissions, or path is a directory)');
-        }
+        // Whole or not at all, through a temp file renamed into place.
+        AtomicFileWrite::put($path, $fullPath, $contents);
         // The metadata carries only the MIME type, which is re-derivable via
         // finfo on read, so a failure to WRITE it is not data loss and stays
         // best-effort — the object itself is already durably written above. A
