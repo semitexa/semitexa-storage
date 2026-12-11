@@ -426,28 +426,32 @@ final class LocalDriver implements StorageObjectStoreInterface
                 return $full;
             }
 
-            if (!self::isInside($target, $root)) {
-                throw StorageException::writeFailed($key, 'resolved path escapes the storage root');
+            $resolved = $target;
+        } else {
+            // Otherwise resolve the deepest part that exists. realpath() collapses
+            // every symlink in that prefix, so one canonical answer covers the whole
+            // ancestry — no need to walk it link by link.
+            $existing = $full;
+            while (!file_exists($existing)) {
+                $parent = dirname($existing);
+                if ($parent === $existing) {
+                    break;
+                }
+                $existing = $parent;
             }
-
-            return $full;
+            $real = realpath($existing);
+            $resolved = $real === false ? '' : $real . substr($full, strlen($existing));
         }
 
-        // Otherwise resolve the deepest part that exists. realpath() collapses
-        // every symlink in that prefix, so one canonical answer covers the whole
-        // ancestry — no need to walk it link by link.
-        $existing = $full;
-        while (!file_exists($existing)) {
-            $parent = dirname($existing);
-            if ($parent === $existing) {
-                break;
-            }
-            $existing = $parent;
-        }
-
-        $real = realpath($existing);
-        if ($real === false || !self::isInside($real, $root)) {
+        if (!self::isInside($resolved, $root)) {
             throw StorageException::writeFailed($key, 'resolved path escapes the storage root');
+        }
+        // The lexical check keeps `.meta/` out of a key's spelling, not out of where it resolves:
+        // `evil.txt -> .meta/victim.txt.json`, or a directory `m -> .meta`, let put() write over
+        // another object's metadata (the MIME type it is served with). The driver's own paths are exempt.
+        $reserved = '/' . self::METADATA_DIR;
+        if (!self::isInside($full, $this->basePath . $reserved) && self::isInside($resolved, $root . $reserved)) {
+            throw StorageException::writeFailed($key, "resolves into '" . self::METADATA_DIR . "/', which is reserved for object metadata");
         }
 
         return $full;

@@ -171,6 +171,45 @@ final class LocalDriverSymlinkConfinementTest extends TestCase
         self::assertSame('body', file_get_contents($this->root . '/real/thing.txt'));
     }
 
+    /**
+     * The lexical check kept `.meta/` out of a key's spelling, not out of where
+     * it resolves: a link inside the root let put() write over another object's
+     * metadata, so the MIME type it is served with.
+     */
+    #[Test]
+    public function a_link_at_the_leaf_into_the_metadata_tree_is_refused(): void
+    {
+        $driver = new LocalDriver($this->root);
+        $driver->put('victim.txt', 'secret', 'text/plain');
+        symlink($this->root . '/.meta/victim.txt.json', $this->root . '/evil.txt');
+
+        try {
+            $driver->put('evil.txt', '{"mimeType":"text/html"}', 'text/plain');
+            self::fail('a key that resolves into .meta/ must be refused');
+        } catch (StorageException $e) {
+            self::assertStringContainsString("reserved for object metadata", $e->getMessage());
+        }
+
+        self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
+    }
+
+    #[Test]
+    public function a_linked_directory_into_the_metadata_tree_is_refused(): void
+    {
+        $driver = new LocalDriver($this->root);
+        $driver->put('victim.txt', 'secret', 'text/plain');
+        symlink($this->root . '/.meta', $this->root . '/m');
+
+        $this->expectException(StorageException::class);
+        $this->expectExceptionMessage('reserved for object metadata');
+
+        try {
+            $driver->put('m/victim.txt.json', 'X', 'text/plain');
+        } finally {
+            self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
+        }
+    }
+
     #[Test]
     public function the_lexical_escape_is_still_refused(): void
     {
