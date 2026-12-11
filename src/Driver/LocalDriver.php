@@ -84,6 +84,7 @@ final class LocalDriver implements StorageObjectStoreInterface
         if (!is_file($fullPath)) {
             return false;
         }
+        $this->metadataPath($path); // A refused metadata path refuses the delete before the object goes (CodeRabbit, storage#25).
         $result = unlink($fullPath);
         $this->deleteMetadata($path);
         return $result;
@@ -446,8 +447,7 @@ final class LocalDriver implements StorageObjectStoreInterface
         if (!self::isInside($resolved, $root)) {
             throw StorageException::writeFailed($key, 'resolved path escapes the storage root');
         }
-        // A key may not resolve into `.meta/` (a link let put() rewrite another object's MIME type),
-        // and the driver's own metadata paths follow no link at all (Fable, storage#25).
+        // No key resolves into `.meta/`, and the driver's own metadata paths follow no link (storage#25).
         $reserved = '/' . self::METADATA_DIR;
         if (self::isInside($full, $this->basePath . $reserved) && $resolved !== $root . substr($full, strlen($this->basePath))) {
             throw StorageException::writeFailed($key, "a link inside '" . self::METADATA_DIR . "/' is not followed");

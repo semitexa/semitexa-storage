@@ -246,6 +246,24 @@ final class LocalDriverSymlinkConfinementTest extends TestCase
     }
 
     #[Test]
+    public function a_delete_whose_metadata_path_is_refused_leaves_the_object(): void
+    {
+        $driver = new LocalDriver($this->root);
+        $driver->put('victim.txt', 'secret', 'text/plain');
+        file_put_contents($this->root . '/x', 'kept');
+        symlink('victim.txt.json', $this->root . '/.meta/x.json');
+
+        try {
+            $driver->delete('x');
+            self::fail('the metadata path goes through a link');
+        } catch (StorageException) {
+        }
+
+        self::assertSame('kept', file_get_contents($this->root . '/x'));
+        self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
+    }
+
+    #[Test]
     public function the_metadata_tree_itself_as_a_link_is_not_followed(): void
     {
         mkdir($this->root . '/pub');
