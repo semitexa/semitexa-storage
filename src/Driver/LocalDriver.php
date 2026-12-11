@@ -446,10 +446,12 @@ final class LocalDriver implements StorageObjectStoreInterface
         if (!self::isInside($resolved, $root)) {
             throw StorageException::writeFailed($key, 'resolved path escapes the storage root');
         }
-        // The lexical check keeps `.meta/` out of a key's spelling, not out of where it resolves:
-        // `evil.txt -> .meta/victim.txt.json`, or a directory `m -> .meta`, let put() write over
-        // another object's metadata (the MIME type it is served with). The driver's own paths are exempt.
+        // A key may not resolve into `.meta/` (a link let put() rewrite another object's MIME type),
+        // and the driver's own metadata paths follow no link at all (Fable, storage#25).
         $reserved = '/' . self::METADATA_DIR;
+        if (self::isInside($full, $this->basePath . $reserved) && $resolved !== $root . substr($full, strlen($this->basePath))) {
+            throw StorageException::writeFailed($key, "a link inside '" . self::METADATA_DIR . "/' is not followed");
+        }
         if (!self::isInside($full, $this->basePath . $reserved) && self::isInside($resolved, $root . $reserved)) {
             throw StorageException::writeFailed($key, "resolves into '" . self::METADATA_DIR . "/', which is reserved for object metadata");
         }

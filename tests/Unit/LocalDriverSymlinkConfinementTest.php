@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Storage\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Storage\Driver\LocalDriver;
@@ -208,6 +209,53 @@ final class LocalDriverSymlinkConfinementTest extends TestCase
         } finally {
             self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
         }
+    }
+
+    /**
+     * Fable, storage#25: the driver's own metadata paths followed links that
+     * stayed in the root. Each planted link sent a metadata write onto another
+     * object's metadata, or onto an object.
+     *
+     * @return iterable<string, array{string, string, string}> link => target, the key put, the object whose bytes must not change
+     */
+    public static function linksInsideTheMetadataTree(): iterable
+    {
+        yield 'leaf link in .meta' => ['.meta/x.json', 'victim.txt.json', 'x'];
+        yield 'directory link in .meta' => ['.meta/a', '.', 'a/victim.txt'];
+        yield 'metadata into object space' => ['.meta/a', '../b', 'a/x'];
+    }
+
+    #[Test]
+    #[DataProvider('linksInsideTheMetadataTree')]
+    public function the_driver_follows_no_link_inside_its_metadata_tree(string $link, string $target, string $key): void
+    {
+        $driver = new LocalDriver($this->root);
+        $driver->put('victim.txt', 'secret', 'text/plain');
+        $driver->put('b/x.json', '{"keep":true}', 'application/json');
+        symlink($target, $this->root . '/' . $link);
+
+        try {
+            $driver->put($key, '', 'text/html');
+            self::fail('a metadata write through a link must be refused');
+        } catch (StorageException $e) {
+            self::assertStringContainsString("is not followed", $e->getMessage());
+        }
+
+        self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
+        self::assertSame('{"keep":true}', $driver->get('b/x.json'));
+    }
+
+    #[Test]
+    public function the_metadata_tree_itself_as_a_link_is_not_followed(): void
+    {
+        mkdir($this->root . '/pub');
+        symlink('pub', $this->root . '/.meta');
+        $driver = new LocalDriver($this->root);
+
+        $this->expectException(StorageException::class);
+        $this->expectExceptionMessage('is not followed');
+
+        $driver->put('victim.txt', 'secret', 'text/plain');
     }
 
     #[Test]
