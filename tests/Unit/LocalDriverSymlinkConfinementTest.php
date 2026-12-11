@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Storage\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Storage\Driver\LocalDriver;
@@ -169,6 +170,110 @@ final class LocalDriverSymlinkConfinementTest extends TestCase
 
         self::assertSame('body', $driver->get('alias/thing.txt'));
         self::assertSame('body', file_get_contents($this->root . '/real/thing.txt'));
+    }
+
+    /**
+     * The lexical check kept `.meta/` out of a key's spelling, not out of where
+     * it resolves: a link inside the root let put() write over another object's
+     * metadata, so the MIME type it is served with.
+     */
+    #[Test]
+    public function a_link_at_the_leaf_into_the_metadata_tree_is_refused(): void
+    {
+        $driver = new LocalDriver($this->root);
+        $driver->put('victim.txt', 'secret', 'text/plain');
+        symlink($this->root . '/.meta/victim.txt.json', $this->root . '/evil.txt');
+
+        try {
+            $driver->put('evil.txt', '{"mimeType":"text/html"}', 'text/plain');
+            self::fail('a key that resolves into .meta/ must be refused');
+        } catch (StorageException $e) {
+            self::assertStringContainsString("reserved for object metadata", $e->getMessage());
+        }
+
+        self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
+    }
+
+    #[Test]
+    public function a_linked_directory_into_the_metadata_tree_is_refused(): void
+    {
+        $driver = new LocalDriver($this->root);
+        $driver->put('victim.txt', 'secret', 'text/plain');
+        symlink($this->root . '/.meta', $this->root . '/m');
+
+        $this->expectException(StorageException::class);
+        $this->expectExceptionMessage('reserved for object metadata');
+
+        try {
+            $driver->put('m/victim.txt.json', 'X', 'text/plain');
+        } finally {
+            self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
+        }
+    }
+
+    /**
+     * Fable, storage#25: the driver's own metadata paths followed links that
+     * stayed in the root. Each planted link sent a metadata write onto another
+     * object's metadata, or onto an object.
+     *
+     * @return iterable<string, array{string, string, string}> link => target, the key put, the object whose bytes must not change
+     */
+    public static function linksInsideTheMetadataTree(): iterable
+    {
+        yield 'leaf link in .meta' => ['.meta/x.json', 'victim.txt.json', 'x'];
+        yield 'directory link in .meta' => ['.meta/a', '.', 'a/victim.txt'];
+        yield 'metadata into object space' => ['.meta/a', '../b', 'a/x'];
+    }
+
+    #[Test]
+    #[DataProvider('linksInsideTheMetadataTree')]
+    public function the_driver_follows_no_link_inside_its_metadata_tree(string $link, string $target, string $key): void
+    {
+        $driver = new LocalDriver($this->root);
+        $driver->put('victim.txt', 'secret', 'text/plain');
+        $driver->put('b/x.json', '{"keep":true}', 'application/json');
+        symlink($target, $this->root . '/' . $link);
+
+        try {
+            $driver->put($key, '', 'text/html');
+            self::fail('a metadata write through a link must be refused');
+        } catch (StorageException $e) {
+            self::assertStringContainsString("is not followed", $e->getMessage());
+        }
+
+        self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
+        self::assertSame('{"keep":true}', $driver->get('b/x.json'));
+    }
+
+    #[Test]
+    public function a_delete_whose_metadata_path_is_refused_leaves_the_object(): void
+    {
+        $driver = new LocalDriver($this->root);
+        $driver->put('victim.txt', 'secret', 'text/plain');
+        file_put_contents($this->root . '/x', 'kept');
+        symlink('victim.txt.json', $this->root . '/.meta/x.json');
+
+        try {
+            $driver->delete('x');
+            self::fail('the metadata path goes through a link');
+        } catch (StorageException) {
+        }
+
+        self::assertSame('kept', file_get_contents($this->root . '/x'));
+        self::assertSame('text/plain', $driver->stat('victim.txt')?->mimeType);
+    }
+
+    #[Test]
+    public function the_metadata_tree_itself_as_a_link_is_not_followed(): void
+    {
+        mkdir($this->root . '/pub');
+        symlink('pub', $this->root . '/.meta');
+        $driver = new LocalDriver($this->root);
+
+        $this->expectException(StorageException::class);
+        $this->expectExceptionMessage('is not followed');
+
+        $driver->put('victim.txt', 'secret', 'text/plain');
     }
 
     #[Test]
