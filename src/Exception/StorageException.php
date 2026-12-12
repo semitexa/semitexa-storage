@@ -20,6 +20,20 @@ final class StorageException extends \RuntimeException
         return new self("STORAGE_DRIVER={$driver} is not a storage driver: use local or s3.");
     }
 
+    /**
+     * The S3 driver lacks a bucket, a key or a secret. Names the variables (or
+     * constructor arguments), never a value.
+     *
+     * @param non-empty-list<string> $missing
+     */
+    public static function s3NotConfigured(array $missing): self
+    {
+        $names = implode(', ', $missing);
+        $verb = count($missing) === 1 ? 'is' : 'are';
+
+        return new self("The S3 storage driver is not configured: {$names} {$verb} empty. Set the bucket, the access key and the secret (STORAGE_S3_BUCKET, STORAGE_S3_KEY, STORAGE_S3_SECRET), or use STORAGE_DRIVER=local.");
+    }
+
     public static function writeFailed(string $path, string $reason): self
     {
         return new self("Storage write failed for '{$path}': {$reason}");
