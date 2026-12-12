@@ -43,6 +43,41 @@ class S3Driver implements StorageObjectStoreInterface
         $this->key = $key ?? Environment::getEnvValue('STORAGE_S3_KEY', '');
         $this->secret = $secret ?? Environment::getEnvValue('STORAGE_S3_SECRET', '');
         $this->pathStyle = $pathStyle ?? self::pathStyleFor($this->endpoint, $this->bucket);
+
+        // Unset, the driver built anyway: url() gave '…amazonaws.com//key',
+        // and every request was refused with a 403 that read as "no such
+        // file" under STORAGE_S3_MISSING_IS_FORBIDDEN=1.
+        $missing = [];
+        $settings = ['bucket' => [$bucket, $this->bucket], 'key' => [$key, $this->key], 'secret' => [$secret, $this->secret]];
+        foreach ($settings as $name => [$given, $resolved]) {
+            if (trim($resolved) === '') {
+                $missing[] = $given === null ? self::ENV[$name] : "the {$name} argument";
+            }
+        }
+        if ($missing !== []) {
+            throw StorageException::s3NotConfigured($missing);
+        }
+    }
+
+    /** The variable each required setting is read from when no argument is given. */
+    private const ENV = ['bucket' => 'STORAGE_S3_BUCKET', 'key' => 'STORAGE_S3_KEY', 'secret' => 'STORAGE_S3_SECRET'];
+
+    /**
+     * The STORAGE_S3_* variables a driver built from the environment needs and
+     * finds empty; what the doctor reports. Never their values.
+     *
+     * @return list<string>
+     */
+    public static function missingEnvironment(): array
+    {
+        $missing = [];
+        foreach (self::ENV as $variable) {
+            if (trim((string) Environment::getEnvValue($variable, '')) === '') {
+                $missing[] = $variable;
+            }
+        }
+
+        return $missing;
     }
 
     /**
