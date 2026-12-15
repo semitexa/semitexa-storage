@@ -34,6 +34,16 @@ final class StorageException extends \RuntimeException
         return new self("The S3 storage driver is not configured: {$names} {$verb} empty. Set the bucket, the access key and the secret (STORAGE_S3_BUCKET, STORAGE_S3_KEY, STORAGE_S3_SECRET), or use STORAGE_DRIVER=local.");
     }
 
+    /**
+     * S3 answered NoSuchBucket: the bucket the driver names is not there.
+     * Every key would otherwise read as a missing object. Names the bucket
+     * and the setting, never the key or the secret.
+     */
+    public static function s3BucketMissing(string $bucket): self
+    {
+        return new self("The S3 bucket '{$bucket}' does not exist (NoSuchBucket): every object would read as missing. Check STORAGE_S3_BUCKET, and STORAGE_S3_ENDPOINT / STORAGE_S3_REGION.");
+    }
+
     public static function writeFailed(string $path, string $reason): self
     {
         return new self("Storage write failed for '{$path}': {$reason}");

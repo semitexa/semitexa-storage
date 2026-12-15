@@ -249,6 +249,10 @@ final class FakeReadS3Driver extends S3Driver
 
     protected function executeHttp(string $url, string $method, array $curlHeaders, string $body, array &$responseHeaders): array
     {
+        if (parse_url($url, PHP_URL_PATH) === '/') {
+            // HEAD on the bucket: it is there.
+            return ['body' => '', 'errno' => 0, 'error' => '', 'status' => 200];
+        }
         $responseHeaders = ['content-length' => (string) strlen($this->body), 'content-type' => 'application/pdf'];
 
         return [
@@ -284,6 +288,10 @@ final class MethodStatusS3Driver extends S3Driver
 
     protected function executeHttp(string $url, string $method, array $curlHeaders, string $body, array &$responseHeaders): array
     {
+        if (parse_url($url, PHP_URL_PATH) === '/') {
+            // HEAD on the bucket: it is there.
+            return ['body' => '', 'errno' => 0, 'error' => '', 'status' => 200];
+        }
         $this->methods[] = $method;
         $responseHeaders = [];
 

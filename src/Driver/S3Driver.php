@@ -27,6 +27,9 @@ class S3Driver implements StorageObjectStoreInterface
     private readonly bool $pathStyle;
     private readonly HttpClientInterface $http;
 
+    /** The bucket answered once: a HEAD 404 after that is a missing object. */
+    private bool $bucketSeen = false;
+
     public function __construct(
         ?string $bucket = null,
         ?string $region = null,
@@ -141,7 +144,7 @@ class S3Driver implements StorageObjectStoreInterface
     public function get(string $path): ?string
     {
         $response = $this->request('GET', $path);
-        return $this->isPresent($response['status'], 'GET', $path) ? $response['body'] : null;
+        return $this->isPresent($response['status'], 'GET', $path, $response['body']) ? $response['body'] : null;
     }
 
     public function delete(string $path): bool
@@ -153,8 +156,15 @@ class S3Driver implements StorageObjectStoreInterface
         // check-then-act does; the object is gone either way).
         // Only a definite 404 skips the DELETE: a 403 read as missing under
         // STORAGE_S3_MISSING_IS_FORBIDDEN may hide an object that is there.
-        if ($this->request('HEAD', $path)['status'] === HttpStatus::NotFound->value) {
+        $head = $this->request('HEAD', $path)['status'];
+        if ($head === HttpStatus::NotFound->value) {
+            $this->assertBucketAfterHeadMiss();
+
             return false;
+        }
+        // An object that answered says the bucket is there, whatever the DELETE answers.
+        if ($head >= HttpStatus::Ok->value && $head < HttpStatus::MultipleChoices->value) {
+            $this->bucketSeen = true;
         }
         $response = $this->request('DELETE', $path);
 
@@ -187,13 +197,25 @@ class S3Driver implements StorageObjectStoreInterface
      * That escape applies to GET and HEAD alone. DeleteObject answers 204 for a
      * key that was never there, so nothing about a DELETE 403 is ambiguous.
      */
-    private function isPresent(int $status, string $method, string $path): bool
+    private function isPresent(int $status, string $method, string $path, string $body = ''): bool
     {
         if ($status >= HttpStatus::Ok->value && $status < HttpStatus::MultipleChoices->value) {
+            $this->bucketSeen = true;
+
             return true;
         }
 
         if ($status === HttpStatus::NotFound->value) {
+            // A 404 for the bucket is not a missing object: with a wrong
+            // STORAGE_S3_BUCKET every key read as absent. A GET's body says
+            // which; a HEAD has none, so the bucket is asked once.
+            if (preg_match('#<Code>NoSuchBucket</Code>#', $body) === 1) {
+                throw StorageException::s3BucketMissing($this->bucket);
+            }
+            if ($method === 'HEAD') {
+                $this->assertBucketAfterHeadMiss();
+            }
+
             return false;
         }
 
@@ -209,6 +231,53 @@ class S3Driver implements StorageObjectStoreInterface
         }
 
         throw StorageException::requestFailed('S3', $method, $path, $status, self::hintFor($status));
+    }
+
+    /**
+     * A failed GET's body, which the client may have written to the stream
+     * as it would an object's.
+     *
+     * @param array{status: int, body: string, headers: array<string, string>} $response
+     * @param resource $stream
+     */
+    private function errorBody(array $response, $stream): string
+    {
+        if ($response['status'] < HttpStatus::MultipleChoices->value || $response['body'] !== '') {
+            return $response['body'];
+        }
+        rewind($stream);
+
+        return (string) stream_get_contents($stream, 4096);
+    }
+
+    /** A HEAD 404 has no body: whether the bucket is there, asked once per driver until it answers. */
+    private function assertBucketAfterHeadMiss(): void
+    {
+        if ($this->bucketSeen) {
+            return;
+        }
+        $status = $this->bucketStatus();
+        if ($status === HttpStatus::NotFound->value) {
+            throw StorageException::s3BucketMissing($this->bucket);
+        }
+        // Only an answer about the bucket ends the probing: a 429, a 5xx or a
+        // redirect says nothing, and the next HEAD miss asks again.
+        if (($status >= HttpStatus::Ok->value && $status < HttpStatus::MultipleChoices->value)
+            || $status === HttpStatus::Forbidden->value
+        ) {
+            $this->bucketSeen = true;
+        }
+    }
+
+    /** HEAD on the bucket itself: 200 when it is there and readable, 404 when it is not, 403 when these credentials may not. */
+    public function bucketStatus(): int
+    {
+        try {
+            return $this->request('HEAD', '')['status'];
+        } catch (StorageException $e) {
+            // Its key is '': say it was the bucket that was asked.
+            throw new StorageException("The S3 bucket '{$this->bucket}' could not be asked whether it exists: {$e->getMessage()}", 0, $e);
+        }
     }
 
     private static function forbiddenMeansMissing(): bool
@@ -301,7 +370,7 @@ class S3Driver implements StorageObjectStoreInterface
         }
         try {
             $response = $this->requestWithHeaders('GET', $path, '', [], $stream);
-            if (!$this->isPresent($response['status'], 'GET', $path)) {
+            if (!$this->isPresent($response['status'], 'GET', $path, $this->errorBody($response, $stream))) {
                 fclose($stream);
 
                 return null;
