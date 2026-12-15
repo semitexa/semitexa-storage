@@ -251,16 +251,28 @@ class S3Driver implements StorageObjectStoreInterface
         if ($this->bucketSeen) {
             return;
         }
-        if ($this->bucketStatus() === HttpStatus::NotFound->value) {
+        $status = $this->bucketStatus();
+        if ($status === HttpStatus::NotFound->value) {
             throw StorageException::s3BucketMissing($this->bucket);
         }
-        $this->bucketSeen = true;
+        // Only an answer about the bucket ends the probing: a 429, a 5xx or a
+        // redirect says nothing, and the next HEAD miss asks again.
+        if (($status >= HttpStatus::Ok->value && $status < HttpStatus::MultipleChoices->value)
+            || $status === HttpStatus::Forbidden->value
+        ) {
+            $this->bucketSeen = true;
+        }
     }
 
     /** HEAD on the bucket itself: 200 when it is there and readable, 404 when it is not, 403 when these credentials may not. */
     public function bucketStatus(): int
     {
-        return $this->request('HEAD', '')['status'];
+        try {
+            return $this->request('HEAD', '')['status'];
+        } catch (StorageException $e) {
+            // Its key is '': say it was the bucket that was asked.
+            throw new StorageException("The S3 bucket '{$this->bucket}' could not be asked whether it exists: {$e->getMessage()}", 0, $e);
+        }
     }
 
     private static function forbiddenMeansMissing(): bool

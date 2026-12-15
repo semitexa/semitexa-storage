@@ -46,6 +46,39 @@ final class S3DriverNoSuchBucketTest extends TestCase
     }
 
     #[Test]
+    public function a_stream_read_whose_error_body_is_not_in_the_stream_throws_too(): void
+    {
+        // CurlHttpClient hands only a 2xx body to the stream; an error body comes back as the body.
+        $driver = new BucketAwareS3Driver(objectStatus: 404, objectBody: self::NO_SUCH_BUCKET, bucketStatus: 404);
+        $driver->errorBodyToSink = false;
+
+        self::assertStringContainsString("The S3 bucket 'media-prod' does not exist", self::refusal(static fn () => $driver->readStream('in/a.png')));
+    }
+
+    #[Test]
+    public function a_bucket_probe_that_says_nothing_is_asked_again_at_the_next_miss(): void
+    {
+        // A 503 says nothing about the bucket: the miss stands as before, and is not taken as proof.
+        $driver = new BucketAwareS3Driver(objectStatus: 404, objectBody: '', bucketStatus: 503);
+        self::assertFalse($driver->exists('in/a.png'));
+
+        $driver->bucketStatus = 404;
+        self::assertStringContainsString("The S3 bucket 'media-prod' does not exist", self::refusal(static fn () => $driver->exists('in/b.png')));
+        self::assertSame(['HEAD in/a.png', 'HEAD bucket', 'HEAD in/b.png', 'HEAD bucket'], $driver->requests);
+    }
+
+    #[Test]
+    public function a_bucket_probe_that_cannot_connect_names_the_bucket(): void
+    {
+        $driver = new BucketAwareS3Driver(objectStatus: 404, objectBody: '', bucketStatus: 0);
+
+        $message = self::refusal(static fn () => $driver->exists('in/a.png'));
+
+        self::assertStringContainsString("The S3 bucket 'media-prod' could not be asked whether it exists", $message);
+        self::assertStringContainsString('connection refused', $message);
+    }
+
+    #[Test]
     public function a_head_404_with_no_bucket_behind_it_throws(): void
     {
         foreach (['exists', 'stat', 'describe', 'delete'] as $call) {
@@ -132,10 +165,12 @@ final class BucketAwareS3Driver extends S3Driver
     /** @var list<string> */
     public array $requests = [];
 
+    public bool $errorBodyToSink = true;
+
     public function __construct(
         public int $objectStatus,
         private readonly string $objectBody,
-        private readonly int $bucketStatus,
+        public int $bucketStatus,
     ) {
         parent::__construct(bucket: 'media-prod', region: 'us-east-1', endpoint: 'https://s3.example.invalid', key: 'AKIAEXAMPLE', secret: 'sekret');
     }
@@ -146,6 +181,9 @@ final class BucketAwareS3Driver extends S3Driver
         $responseHeaders = [];
         if ($path === '/') {
             $this->requests[] = "{$method} bucket";
+            if ($this->bucketStatus === 0) {
+                return ['body' => false, 'errno' => 7, 'error' => 'connection refused', 'status' => 0];
+            }
 
             return ['body' => '', 'errno' => 0, 'error' => '', 'status' => $this->bucketStatus];
         }
@@ -160,8 +198,10 @@ final class BucketAwareS3Driver extends S3Driver
     {
         // The error body goes to the stream as an object's would.
         $result = $this->executeHttp($url, $method, $curlHeaders, '', $responseHeaders);
-        fwrite($sink, (string) $result['body']);
-        $result['body'] = '';
+        if ($this->errorBodyToSink || ($result['status'] >= 200 && $result['status'] < 300)) {
+            fwrite($sink, (string) $result['body']);
+            $result['body'] = '';
+        }
 
         return $result;
     }
