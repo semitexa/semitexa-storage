@@ -156,10 +156,15 @@ class S3Driver implements StorageObjectStoreInterface
         // check-then-act does; the object is gone either way).
         // Only a definite 404 skips the DELETE: a 403 read as missing under
         // STORAGE_S3_MISSING_IS_FORBIDDEN may hide an object that is there.
-        if ($this->request('HEAD', $path)['status'] === HttpStatus::NotFound->value) {
+        $head = $this->request('HEAD', $path)['status'];
+        if ($head === HttpStatus::NotFound->value) {
             $this->assertBucketAfterHeadMiss();
 
             return false;
+        }
+        // An object that answered says the bucket is there, whatever the DELETE answers.
+        if ($head >= HttpStatus::Ok->value && $head < HttpStatus::MultipleChoices->value) {
+            $this->bucketSeen = true;
         }
         $response = $this->request('DELETE', $path);
 

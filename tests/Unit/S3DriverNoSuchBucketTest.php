@@ -128,6 +128,19 @@ final class S3DriverNoSuchBucketTest extends TestCase
     }
 
     #[Test]
+    public function a_delete_whose_head_answered_says_the_bucket_is_there_though_the_delete_failed(): void
+    {
+        $driver = new BucketAwareS3Driver(objectStatus: 200, objectBody: '', bucketStatus: 0);
+        $driver->deleteStatus = 403;
+        self::assertStringContainsString('failed with HTTP 403', self::refusal(static fn () => $driver->delete('in/a.png')));
+
+        // The bucket answered through the object: a later miss is a miss, no probe that could fail.
+        $driver->objectStatus = 404;
+        self::assertFalse($driver->exists('in/b.png'));
+        self::assertSame(['HEAD in/a.png', 'DELETE in/a.png', 'HEAD in/b.png'], $driver->requests);
+    }
+
+    #[Test]
     public function the_doctor_fails_on_a_bucket_that_is_not_there(): void
     {
         self::assertSame(DoctorStatus::Pass, StorageDriverDoctorCheck::verdict('s3', [], 200)->status);
@@ -167,6 +180,8 @@ final class BucketAwareS3Driver extends S3Driver
 
     public bool $errorBodyToSink = true;
 
+    public int $deleteStatus = 204;
+
     public function __construct(
         public int $objectStatus,
         private readonly string $objectBody,
@@ -191,7 +206,7 @@ final class BucketAwareS3Driver extends S3Driver
         $answer = $method === 'HEAD' ? '' : $this->objectBody;
         $responseHeaders = ['content-length' => (string) strlen($answer)];
 
-        return ['body' => $answer, 'errno' => 0, 'error' => '', 'status' => $method === 'DELETE' ? 204 : $this->objectStatus];
+        return ['body' => $answer, 'errno' => 0, 'error' => '', 'status' => $method === 'DELETE' ? $this->deleteStatus : $this->objectStatus];
     }
 
     protected function executeHttpInto(string $url, string $method, array $curlHeaders, $sink, array &$responseHeaders): array
